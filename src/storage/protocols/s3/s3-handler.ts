@@ -56,6 +56,7 @@ import {
 } from '../../validators/content-encoding'
 import { validateMimeType } from '../../validators/mime-type'
 import { encodeRFC3986URIComponent } from './signature-v4'
+import { versionIdHeader } from './versioning'
 
 const { storageS3Region, storageS3Bucket } = getConfig()
 
@@ -918,8 +919,9 @@ export class S3ProtocolHandler {
       metadata.expires = storedExpires
     }
 
+    let versionHeaders: Record<string, string>
     try {
-      await uploader.completeUpload({
+      const completed = await uploader.completeUpload({
         bucketId: Bucket as string,
         objectName: Key as string,
         version: resp.version,
@@ -930,6 +932,7 @@ export class S3ProtocolHandler {
         userMetadata: multiPartUpload.user_metadata || undefined,
         maxFileSize,
       })
+      versionHeaders = versionIdHeader(completed.obj)
     } catch (e) {
       const lostCreate = createOnly && isStorageError(ErrorCode.KeyAlreadyExists, e)
       if (lostCreate || isStorageError(ErrorCode.EntityTooLarge, e)) {
@@ -952,6 +955,7 @@ export class S3ProtocolHandler {
     await this.storage.db.asSuperUser().deleteMultipartUpload(UploadId)
 
     return {
+      headers: versionHeaders,
       responseBody: {
         CompleteMultipartUploadResult: {
           Location: `${Bucket}/${Key}`,
@@ -1146,6 +1150,7 @@ export class S3ProtocolHandler {
       return {
         headers: {
           etag: upload.metadata.eTag,
+          ...versionIdHeader(upload.obj),
         },
       }
     } catch (e) {
@@ -1819,6 +1824,7 @@ export class S3ProtocolHandler {
     })
 
     return {
+      headers: versionIdHeader(copyResult.destObject, copyResult.destVersioningStatus),
       responseBody: {
         CopyObjectResult: {
           ETag: copyResult.eTag,
